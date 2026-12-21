@@ -8,7 +8,7 @@ function createPrismaClient() {
     return new PrismaClient({
         datasources: {
             db: {
-                url: process.env.DIRECT_DATABASE_URL
+                url: process.env.DATABASE_URL || process.env.DIRECT_DATABASE_URL
             }
         }
     })

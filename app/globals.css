@@ -66,3 +66,36 @@
 }
 
 
+
+.room{background:#15131c;color:#f6f2fa}
+.room button:focus-visible{outline:3px solid #71dfb2;outline-offset:3px}
+.room button[aria-pressed=true],.stage button{background:#bea2ff;color:#15131c}
+.stage{display:grid;grid-template-columns:1.15fr 1fr;align-items:center;gap:5vw;max-width:1440px;margin:auto;padding:9vh 6vw;min-height:80vh}
+.stage h1{font-size:clamp(3rem,6.5vw,7rem);line-height:1;letter-spacing:-.06em;font-weight:750}
+.stage em{color:#bea2ff}
+.stage p{max-width:40ch;margin:2rem 0;color:#d2cde0;font-size:1.2rem}
+.stage button{padding:1rem 2rem;border-radius:3rem;font-weight:bold}
+.record{aspect-ratio:1;border-radius:100%;display:grid;place-items:center;background:repeating-radial-gradient(#0000 0 3px,#0007 4px 5px),conic-gradient(#24222a,#837893,#1d1921,#292433,#766d87,#24222a);box-shadow:0 2rem 4rem #0006}
+.record b{display:grid;place-items:center;border-radius:50%;width:38%;aspect-ratio:1;background:#bea2ff;color:#15131c;transform:rotate(-18deg);font-size:clamp(1rem,3vw,3rem);letter-spacing:-.06em}
+.playing{color:#71dfb2}
+.playing:before{content:"";display:inline-block;width:.6rem;height:.6rem;border-radius:50%;margin-right:.5rem;background:currentColor}
+@media(max-width:760px){.stage{grid-template-columns:1fr;gap:3rem;padding:3rem 6vw}.record{width:75%;margin:auto}}
+@media(prefers-reduced-motion:no-preference){.room button{transition:transform .14s,background .16s}.room button:active{transform:scale(.96)}.playing:before{animation:beat 1s infinite alternate}.record{transition:transform .5s}.record:hover{transform:rotate(12deg)}}
+@keyframes beat{to{opacity:.45;transform:scale(.75)}}
+
+.room-entry{max-width:38rem;margin:12vh auto;padding:1.5rem}
+.room-entry h1{font-size:clamp(2rem,5vw,4rem);font-weight:700;letter-spacing:-.05em}
+.room-entry p,.join-room{margin:1.5rem 0;color:#d2cde0}
+.room-entry button,.join-room button{background:#bea2ff;color:#15131c;padding:.85rem 1.35rem;border-radius:2rem;font-weight:600}
+.room-entry a,.join-room summary{cursor:pointer;text-decoration:underline;text-underline-offset:.3rem}
+.join-room form{display:flex;gap:.5rem;margin:1rem 0}
+.join-room input{border:1px solid #65587e;min-width:0;background:transparent;border-radius:.6rem;padding:.8rem;flex:1}
+
+.stage .demo-link {display:inline-block;margin:1rem 1.2rem;color:#f6f2fa;text-decoration:underline;text-underline-offset:4px}
+
+.room-policy{max-width:1120px;margin:24px auto;padding:24px;border:1px solid #454052;border-radius:16px;background:#211d2c;color:#f1edf7}
+.room-policy h2{font-size:22px;font-weight:600;margin:5px 0 12px}.policy-kicker{font-size:10px;letter-spacing:.16em;color:#bea2ff}
+.room-policy p{color:#cdc7d9;margin:8px 0}.room-policy button,.room-policy select{min-height:44px;border:1px solid #756783;border-radius:8px;padding:8px 14px;background:#30273f;color:#eee7f7}
+.room-policy button:hover{background:#49365d}.room-policy button:disabled{opacity:.5}.room-policy summary{cursor:pointer;padding:12px 0;color:#bea2ff}
+.policy-controls{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.policy-controls label{display:flex;gap:12px;align-items:center}.policy-person{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #454052;padding:12px 0}.policy-help{font-size:13px}
+@media(max-width:600px){.room-policy{margin:16px;padding:18px}.policy-controls{align-items:stretch;flex-direction:column}}

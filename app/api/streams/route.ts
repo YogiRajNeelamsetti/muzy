@@ -1,3 +1,4 @@
+import { submitTrack, RoomError } from "@/app/lib/room-policy";
 import { prismaClient } from "@/app/lib/db";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -10,7 +11,7 @@ const CreateStreamSchema = z.object({
     url: z.string()
 });
 
-const MAX_QUEUE_LEN = 20;
+
 
 // Helper function to extract video ID from various YouTube URL formats
 function extractVideoId(url: string): string | null {
@@ -20,7 +21,7 @@ function extractVideoId(url: string): string | null {
         /(?:youtube\.com\/embed\/)([^\?\s]+)/,
         /(?:youtube\.com\/v\/)([^\?\s]+)/
     ];
-    
+
     for (const pattern of patterns) {
         const match = url.match(pattern);
         if (match) return match[1];
@@ -32,14 +33,14 @@ function extractVideoId(url: string): string | null {
 async function getYouTubeVideoDetails(videoId: string) {
     try {
         const oEmbedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`;
-        const response = await fetch(oEmbedUrl);
-        
+        const response = await fetch(oEmbedUrl,{signal:AbortSignal.timeout(5000)});
+
         if (!response.ok) {
             throw new Error("Video not found or unavailable");
         }
-        
+
         const data = await response.json();
-        
+
         return {
             title: data.title || "Unknown Title",
             // YouTube thumbnail URLs follow a predictable pattern
@@ -74,7 +75,7 @@ export async function POST(req: NextRequest) {
         }
 
         const data = CreateStreamSchema.parse(await req.json());
-        
+
         if (!data.url.trim()) {
             return NextResponse.json({
                 message: "YouTube link cannot be empty"
@@ -100,97 +101,10 @@ export async function POST(req: NextRequest) {
                 status: 400
             });
         }
-        
+
         const videoDetails = await getYouTubeVideoDetails(extractedId);
 
-        // Check if the user is not the creator
-        if (user.id !== data.creatorId) {
-            const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
-            const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
-
-            const userRecentStreams = await prismaClient.stream.count({
-                where: {
-                    userId: data.creatorId,
-                    addedBy: user.id,
-                    createAt: {
-                        gte: tenMinutesAgo
-                    }
-                }
-            });
-
-            // Check for duplicate song in the last 10 minutes
-            const duplicateSong = await prismaClient.stream.findFirst({
-                where: {
-                    userId: data.creatorId,
-                    extractedId: extractedId,
-                    createAt: {
-                        gte: tenMinutesAgo
-                    }
-                }
-            });
-            if (duplicateSong) {
-                return NextResponse.json({
-                    message: "This song was already added in the last 10 minutes"
-                }, {
-                    status: 429
-                });
-            }
-
-            // Rate limiting checks for non-creator users
-            const streamsLastTwoMinutes = await prismaClient.stream.count({
-                where: {
-                    userId: data.creatorId,
-                    addedBy: user.id,
-                    createAt: {
-                        gte: twoMinutesAgo
-                    }
-                }
-            });
-
-            if (streamsLastTwoMinutes >= 2) {
-                return NextResponse.json({
-                    message: "Rate limit exceeded: You can only add 2 songs per 2 minutes"
-                }, {
-                    status: 429
-                });
-            }
-
-            if (userRecentStreams >= 5) {
-                return NextResponse.json({
-                    message: "Rate limit exceeded: You can only add 5 songs per 10 minutes"
-                }, {
-                    status: 429
-                });
-            }
-        }
-
-        const existingActiveStreams = await prismaClient.stream.count({
-            where: {
-                userId: data.creatorId,
-                played: false
-            }
-        });
-
-        if (existingActiveStreams >= MAX_QUEUE_LEN) {
-            return NextResponse.json({
-                message: "Queue is full"
-            }, {
-                status: 429
-            });
-        }
-
-        const stream = await prismaClient.stream.create({
-            data: {
-                userId: data.creatorId,
-                addedBy: user.id,
-                url: data.url,
-                extractedId,
-                type: "Youtube",
-                title: videoDetails.title,
-                smallImg: videoDetails.smallImg,
-                bigImg: videoDetails.bigImg
-            }
-        });
+        const stream = await submitTrack(data.creatorId,user.id,{url:data.url,extractedId,...videoDetails});
 
         return NextResponse.json({
             ...stream,
@@ -198,6 +112,7 @@ export async function POST(req: NextRequest) {
             upvotes: 0
         });
     } catch(e) {
+        if(e instanceof RoomError)return NextResponse.json({message:e.message},{status:e.status});
         console.error(e);
         return NextResponse.json({
             message: "Error while adding a stream"
@@ -216,14 +131,6 @@ export async function GET(req: NextRequest) {
         }
     });
 
-    if (!user) {
-        return NextResponse.json({
-            message: "Unauthenticated"
-        }, {
-            status: 403
-        })
-    }
-
     if (!creatorId) {
         return NextResponse.json({
             message: "Error"
@@ -232,12 +139,15 @@ export async function GET(req: NextRequest) {
         })
     }
 
-    const [streams, activeStream] = await Promise.all([
+    const host = await prismaClient.user.findUnique({where:{id:creatorId},select:{id:true}})
+    if(!host) return NextResponse.json({message:"Room unavailable"},{status:404})
+    const [streams, activeStream] = await prismaClient.$transaction([
         prismaClient.stream.findMany({
             where: {
                 userId: creatorId,
-                played: false
+                played: false, active: true
             },
+            orderBy: [{createAt:"asc"},{id:"asc"}],
             include: {
                 _count: {
                     select: {
@@ -246,7 +156,7 @@ export async function GET(req: NextRequest) {
                 },
                 upvotes: {
                     where: {
-                        userId: user.id
+                        userId: user?.id ?? "__anonymous__"
                     }
                 }
             }
@@ -259,9 +169,9 @@ export async function GET(req: NextRequest) {
                 stream: true
             }
         })
-    ]);
+    ], {isolationLevel:"RepeatableRead"});
 
-    const isCreator = user.id === creatorId;
+    const isCreator = user?.id === creatorId;
 
     return NextResponse.json({
         streams: streams.map(({_count, ...rest}) => ({

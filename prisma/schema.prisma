@@ -67,3 +67,22 @@ enum StreamType {
 enum Provider {
   Google
 }
+
+model PlaybackCommand {
+  userId String
+  commandId String
+  streamId String?
+  createdAt DateTime @default(now())
+  @@id([userId, commandId])
+}
+
+model RoomSettings {
+ hostId String @id
+ limit Int @default(3)
+ paused Boolean @default(false)
+}
+model RoomBlock {
+ hostId String
+ participantId String
+ @@id([hostId, participantId])
+}

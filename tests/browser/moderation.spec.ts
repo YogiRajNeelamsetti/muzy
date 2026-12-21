@@ -1,0 +1,41 @@
+import {test,expect} from '@playwright/test';
+test('host can change limits, pause and block with feedback',async({page})=>{
+ const policy={limit:3,paused:false,blocked:false,pending:0,signedIn:true,isHost:true,participants:[{id:'listener-123',blocked:false}]};
+ await page.route('**/api/**',async r=>{
+  const path=new URL(r.request().url()).pathname;
+  if(path.endsWith('/session'))return r.fulfill({json:{user:{id:'host',name:'Host',email:'host@example.com'}}});
+  if(path.endsWith('/settings')){
+   if(r.request().method()==='PATCH')Object.assign(policy,r.request().postDataJSON());
+   return r.fulfill({json:policy});
+  }
+  if(path.endsWith('/block')){policy.participants[0].blocked=r.request().method()==='PUT';return r.fulfill({json:{blocked:policy.participants[0].blocked}})}
+  if(path.includes('/streams'))return r.fulfill({json:{streams:[{id:"sample-track",title:"Night train",addedBy:"listener-123",createAt:"2026-12-13",upvotes:0,haveUpvoted:false,smallImg:"/missing.png"}],activeStream:null,isCreator:true}});
+  return r.fulfill({json:{}});
+ });
+ await page.goto('/dashboard');
+ await expect(page.getByText('Added by Listener listener')).toBeVisible();
+ await page.getByText('Manage room',{exact:true}).click();
+ await page.getByLabel('Tracks per listener').selectOption('2');
+ await page.getByRole('button',{name:'Save limit'}).click();
+ await expect(page.getByText('2 pending tracks per listener · 20 tracks per room')).toBeVisible();
+ await page.getByRole('button',{name:'Pause submissions'}).click();
+ await expect(page.getByText('New submissions are paused. Voting remains open.')).toBeVisible();
+ await page.getByRole('button',{name:'Block',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Unblock',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Unblock',exact:true}).click();
+ await page.getByRole('button',{name:'Resume submissions'}).click();
+ for(const width of [360,768,1440]){
+  await page.setViewportSize({width,height:900});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+  await page.screenshot({path:'test-results/room-controls-'+width+'.png',fullPage:true});
+ }
+});
+test('sample queue can be voted, advanced and reset',async({page})=>{
+ await page.goto('/demo');
+ await page.getByRole('button',{name:'Vote for Paper lanterns'}).click();
+ await expect(page.getByText('Next up · Paper lanterns')).toBeVisible();
+ await page.getByRole('button',{name:'Advance queue'}).click();
+ await expect(page.getByText('Selected · Paper lanterns')).toBeVisible();
+ await page.getByRole('button',{name:'Reset demo'}).click();
+ await expect(page.getByText('Next up · Midnight train')).toBeVisible();
+});

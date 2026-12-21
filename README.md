@@ -1,37 +1,36 @@
-This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+# Muzy
 
-## Getting Started
+Shared music queues for a host and their listeners. Listeners add YouTube tracks and vote; the host decides when to advance playback.
 
-First, run the development server:
+**Live app:** [muzy-pi.vercel.app](https://muzy-pi.vercel.app)  
+**No-login demo:** [muzy-pi.vercel.app/demo](https://muzy-pi.vercel.app/demo)
+
+## The journey
+
+1. Try the silent sample queue without an account: vote, pause submissions, advance a track and reset.
+2. Sign in with Google, open a host room and share its link.
+3. Listeners add tracks and vote. The queue refreshes on a ten-second interval and on reconnect.
+4. The host can cap pending tracks per listener, pause submissions, block a participant and advance playback.
+
+Votes are unique per listener and track. Playback commands have an idempotency key and lock the host row, so a repeated or competing advance cannot skip a track. The room and demo include focused motion with reduced-motion support.
+
+## Stack and local setup
+
+Next.js 16, React 19, TypeScript, NextAuth, Prisma 5 and PostgreSQL. Use Node 22.
 
 ```bash
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Set `DATABASE_URL`, `DIRECT_DATABASE_URL`, `NEXTAUTH_URL`, `NEXTAUTH_SECRET`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in a private `.env.local`. Register `https://<your-origin>/api/auth/callback/google` with Google. The runtime uses the pooled PostgreSQL URL; migrations use a direct URL.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Verification and deployment
 
-This project uses [`next/font`](https://nextjs.org/docs/basic-features/font-optimization) to automatically optimize and load Inter, a custom Google Font.
+```bash
+npm run typecheck
+npm run build
+npm run test:e2e
+```
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js/) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/deployment) for more details.
-# muzy
+`npm test` requires an explicit disposable local PostgreSQL database and will refuse a remote URL. Vercel runs `npm ci` and `npm run build`. Production secrets are set in Vercel; `.vercelignore` excludes local environment files from uploads. Check `/api/health` and the [deployment notes](docs/deployment.md) before promoting a release.

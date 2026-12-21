@@ -17,7 +17,7 @@ export const authOptions: NextAuthOptions = {
             clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? ""
         })
     ],
-    secret: process.env.NEXTAUTH_SECRET ?? "secret",
+    secret: process.env.NEXTAUTH_SECRET,
     session: {
         strategy: "jwt",
     },
@@ -27,35 +27,16 @@ export const authOptions: NextAuthOptions = {
                 console.error("Sign in failed: No email provided");
                 return false;
             }
+            const email = params.user.email;
             try {
-                console.log("Attempting to sign in user:", params.user.email);
-                
-                const existingUser = await prismaClient.user.findUnique({
-                    where: {
-                        email: params.user.email
-                    }
-                })
-                
-                if (existingUser) {
-                    console.log("User found:", existingUser.id);
-                    return true
-                }
-                
-                console.log("Creating new user:", params.user.email);
-                await prismaClient.user.create({
-                    data: {
-                        email: params.user.email,
-                        provider: "Google"
-                    }
-                })
-                console.log("User created successfully");
-                return true;
-            } catch (e) {
-                console.error("Sign in error details:", {
-                    error: e,
-                    message: e instanceof Error ? e.message : 'Unknown error',
-                    stack: e instanceof Error ? e.stack : undefined
+                await prismaClient.user.upsert({
+                    where: { email },
+                    create: { email, provider: "Google" },
+                    update: {}
                 });
+                return true;
+            } catch {
+                console.error("Could not provision the signed-in account");
                 return false;
             }
         },
