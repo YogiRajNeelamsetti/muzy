@@ -58,3 +58,16 @@ test('landing offers one sign-in action and explains the journey',async({page})=
  await expect(page.getByRole('button',{name:'Sign in',exact:true})).toHaveCount(0);
  await expect(page.getByRole('region',{name:'How Muzy works'})).toBeVisible();
 });
+test('listener sees a large playback stage before joining',async({page})=>{
+ await page.route('**/api/auth/session',r=>r.fulfill({json:{}}));
+ const stream={id:'playing-track',extractedId:'dQw4w9WgXcQ',title:'Current track',smallImg:'/missing.png',bigImg:'/missing.png',createAt:'2026-12-13',upvotes:2,downvotes:0,score:2,vote:'none'};
+ await page.route('**/api/streams?creatorId=*',r=>r.fulfill({json:{streams:[],activeStream:{stream,streamId:stream.id,playing:true,positionSec:40,updatedAt:new Date().toISOString()},serverNow:new Date().toISOString(),isCreator:false}}));
+ await page.goto('/creator/host');
+ await expect(page.getByRole('button',{name:'Join playback'})).toBeVisible();
+ await expect(page.getByText('Current track').first()).toBeVisible();
+ const stage=await page.getByRole('region',{name:'Room player'}).boundingBox();
+ expect(stage!.width).toBeGreaterThan(900);
+ await page.setViewportSize({width:390,height:844});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+ await expect(page.getByRole('button',{name:'Join playback'})).toBeVisible();
+});
