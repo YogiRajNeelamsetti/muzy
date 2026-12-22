@@ -13,7 +13,7 @@ Deploy from the muzy-app repository root to a host capable of running Next.js se
 
 Register the exact application origin followed by `/api/auth/callback/google` in the Google console.
 
-Run `npm ci`, `npx prisma generate`, `npm run build`, then `npm start`. On a new database, apply the committed migrations before deployment. The existing Neon production database was built before Prisma migration history was recorded; its two new additive migrations were applied in the Neon SQL Editor. Reconcile the legacy baseline before running `prisma migrate deploy` against that database. The production build uses webpack because Windows sandbox restrictions prevented Turbopack junction creation.
+Run `npm ci`, `npx prisma generate`, `npx prisma migrate deploy`, `npm run build`, then `npm start`. The existing Neon production database predates Prisma migration history. Its two new additive migrations were applied in the Neon SQL Editor, and the existing schema was baselined with `prisma migrate resolve` before using `prisma migrate deploy` for later releases. The production build uses webpack because Windows sandbox restrictions prevented Turbopack junction creation.
 
 Check `/api/health` for HTTP 200. It checks required configuration and a database read, but cannot verify Google's callback registration.
 

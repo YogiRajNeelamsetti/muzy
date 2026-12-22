@@ -15,12 +15,15 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  provider     Provider
-  streams      Stream[] @relation("user")
-  upvotes      Upvote[]
-  addedStreams Stream[] @relation("addedBy")
+  id             String        @id @default(uuid())
+  email          String        @unique
+  provider       Provider
+  streams        Stream[]      @relation("user")
+  upvotes        Upvote[]
+  addedStreams   Stream[]      @relation("addedBy")
+  hostSettings   RoomSettings? @relation("RoomHostSettings")
+  blocksIssued   RoomBlock[]   @relation("RoomBlockHost")
+  blocksReceived RoomBlock[]   @relation("RoomBlockParticipant")
 }
 
 model Stream {
@@ -69,20 +72,26 @@ enum Provider {
 }
 
 model PlaybackCommand {
-  userId String
+  userId    String
   commandId String
-  streamId String?
+  streamId  String?
   createdAt DateTime @default(now())
+
   @@id([userId, commandId])
 }
 
 model RoomSettings {
- hostId String @id
- limit Int @default(3)
- paused Boolean @default(false)
+  hostId String  @id
+  limit  Int     @default(3)
+  paused Boolean @default(false)
+  host   User    @relation("RoomHostSettings", fields: [hostId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 }
+
 model RoomBlock {
- hostId String
- participantId String
- @@id([hostId, participantId])
+  hostId        String
+  participantId String
+  host          User   @relation("RoomBlockHost", fields: [hostId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  participant   User   @relation("RoomBlockParticipant", fields: [participantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([hostId, participantId])
 }
