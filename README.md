@@ -1,18 +1,19 @@
 # Muzy
 
-Shared music queues for a host and their listeners. Listeners add YouTube tracks and vote; the host decides when to advance playback.
+Shared YouTube listening rooms. Listeners build and rank the queue; the host starts and controls playback.
 
 **Live app:** [muzy-pi.vercel.app](https://muzy-pi.vercel.app)  
 **No-login demo:** [muzy-pi.vercel.app/demo](https://muzy-pi.vercel.app/demo)
 
 ## The journey
 
-1. Try the silent sample queue without an account: vote, pause submissions, advance a track and reset.
+1. Try the silent sample queue without an account: upvote, downvote, pause submissions, advance a track and reset.
 2. Sign in with Google, open a host room and share its link.
-3. Listeners add tracks and vote. The queue refreshes on a ten-second interval and on reconnect.
-4. The host can cap pending tracks per listener, pause submissions, block a participant and advance playback.
+3. Listeners open the link, add YouTube videos and vote tracks up or down. The highest-scoring track leads the queue.
+4. The host starts the top track. Listeners choose **Join playback** to enable video and audio on their device. Playback position and pause state follow the host; room state refreshes every four seconds and on reconnect.
+5. The host can cap pending tracks per listener, pause submissions, block a participant, remove tracks and advance playback.
 
-Votes are unique per listener and track. Playback commands have an idempotency key and lock the host row, so a repeated or competing advance cannot skip a track. The room and demo include focused motion with reduced-motion support.
+Each listener has one upvote, downvote or no vote per track. Playback commands have an idempotency key and lock the host row, so a repeated or competing advance cannot skip a track. Browsers may require a click on the YouTube player before sound starts. The room uses a large video stage, visible action feedback, responsive layouts and reduced-motion support. The add-track panel uses the MIT-licensed [Liquid Glass UI](https://liquidglass.onemorethink.dev/docs) card; its license is included with the vendored component.
 
 ## Stack and local setup
 

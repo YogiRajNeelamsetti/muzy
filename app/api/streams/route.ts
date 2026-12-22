@@ -151,14 +151,16 @@ export async function GET(req: NextRequest) {
             include: {
                 _count: {
                     select: {
-                        upvotes: true
+                        upvotes: true,
+                        downvotes: true
                     }
                 },
                 upvotes: {
                     where: {
                         userId: user?.id ?? "__anonymous__"
                     }
-                }
+                },
+                downvotes: { where: { userId: user?.id ?? "__anonymous__" } }
             }
         }),
         prismaClient.currentStream.findFirst({
@@ -174,12 +176,15 @@ export async function GET(req: NextRequest) {
     const isCreator = user?.id === creatorId;
 
     return NextResponse.json({
-        streams: streams.map(({_count, ...rest}) => ({
+        streams: streams.map(({_count, upvotes, downvotes, ...rest}) => ({
             ...rest,
             upvotes: _count.upvotes,
-            haveUpvoted: rest.upvotes.length ? true : false
+            downvotes: _count.downvotes,
+            score: _count.upvotes - _count.downvotes,
+            vote: upvotes.length ? "up" : downvotes.length ? "down" : "none"
         })),
         activeStream,
+        serverNow: new Date().toISOString(),
         creatorId,
         isCreator
     });

@@ -32,7 +32,7 @@ export function Appbar() {
             Log Out
           </Button>
         )}
-        {!session.data?.user && (
+        {!session.data?.user && pathname !== "/" && (
           <Button
             className="bg-[#30283f] text-[#decfff] hover:bg-[#44385a]"
             onClick={() =>

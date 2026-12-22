@@ -42,10 +42,15 @@ export async function POST(req: Request) {
     if (previous) return { streamId: previous.streamId };
     const current = await tx.currentStream.findUnique({ where: { userId } });
     if ((current?.streamId ?? null) !== body.expected) return null;
-    const next = await tx.stream.findFirst({
+    const candidates = await tx.stream.findMany({
       where: { userId, played: false, active: true },
-      orderBy: [{ upvotes: { _count: "desc" } }, { createAt: "asc" }, { id: "asc" }],
+      include: { _count: { select: { upvotes: true, downvotes: true } } },
     });
+    candidates.sort((a, b) =>
+      (b._count.upvotes - b._count.downvotes) - (a._count.upvotes - a._count.downvotes) ||
+      a.createAt.getTime() - b.createAt.getTime() || a.id.localeCompare(b.id)
+    );
+    const next = candidates[0];
     const streamId = next?.id ?? null;
     if (next)
       await tx.stream.update({
@@ -54,8 +59,8 @@ export async function POST(req: Request) {
       });
     await tx.currentStream.upsert({
       where: { userId },
-      create: { userId, streamId },
-      update: { streamId },
+      create: { userId, streamId, playing: Boolean(next), positionSec: 0, updatedAt: new Date() },
+      update: { streamId, playing: Boolean(next), positionSec: 0, updatedAt: new Date() },
     });
     await tx.playbackCommand.create({ data: { userId, commandId, streamId } });
     return { streamId };

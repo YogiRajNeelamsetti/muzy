@@ -20,6 +20,7 @@ model User {
   provider       Provider
   streams        Stream[]      @relation("user")
   upvotes        Upvote[]
+  downvotes      Downvote[]
   addedStreams   Stream[]      @relation("addedBy")
   hostSettings   RoomSettings? @relation("RoomHostSettings")
   blocksIssued   RoomBlock[]   @relation("RoomBlockHost")
@@ -39,6 +40,7 @@ model Stream {
   playedTs      DateTime?
   createAt      DateTime       @default(now())
   upvotes       Upvote[]
+  downvotes     Downvote[]
   userId        String
   user          User           @relation(fields: [userId], references: [id], name: "user")
   currentStream CurrentStream?
@@ -50,9 +52,22 @@ model CurrentStream {
   userId   String  @id
   streamId String? @unique
   stream   Stream? @relation(fields: [streamId], references: [id])
+  positionSec Float @default(0)
+  playing Boolean @default(false)
+  updatedAt DateTime @default(now())
 }
 
 model Upvote {
+  id       String @id @default(uuid())
+  userId   String
+  streamId String
+  user     User   @relation(fields: [userId], references: [id])
+  stream   Stream @relation(fields: [streamId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, streamId])
+}
+
+model Downvote {
   id       String @id @default(uuid())
   userId   String
   streamId String

@@ -3,7 +3,7 @@ import { authOptions } from "./auth";
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 
-export async function setVote(req: Request, selected: boolean) {
+export async function setVote(req: Request, direction: "up" | "down" | "none") {
   const email = (await getServerSession(authOptions))?.user?.email;
   const user = email && (await prismaClient.user.findUnique({ where: { email } }));
   if (!user) return NextResponse.json({ message: "Sign in to vote" }, { status: 401 });
@@ -20,9 +20,15 @@ export async function setVote(req: Request, selected: boolean) {
       Array<{ id: string }>
     >`SELECT id FROM "Stream" WHERE id=${streamId} AND active AND NOT played FOR UPDATE`;
     if (!rows.length) return null;
-    if (selected) await tx.upvote.createMany({ data: [vote], skipDuplicates: true });
-    else await tx.upvote.deleteMany({ where: vote });
-    return { haveUpvoted: selected, upvotes: await tx.upvote.count({ where: { streamId } }) };
+    await tx.upvote.deleteMany({ where: vote });
+    await tx.downvote.deleteMany({ where: vote });
+    if (direction === "up") await tx.upvote.create({ data: vote });
+    if (direction === "down") await tx.downvote.create({ data: vote });
+    const [upvotes, downvotes] = await Promise.all([
+      tx.upvote.count({ where: { streamId } }),
+      tx.downvote.count({ where: { streamId } }),
+    ]);
+    return { vote: direction, upvotes, downvotes, score: upvotes - downvotes };
   });
   if(result && "blocked" in result)return NextResponse.json({message:"The host has blocked your votes"},{status:403});
   return result

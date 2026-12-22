@@ -9,11 +9,14 @@ test('host can change limits, pause and block with feedback',async({page})=>{
    return r.fulfill({json:policy});
   }
   if(path.endsWith('/block')){policy.participants[0].blocked=r.request().method()==='PUT';return r.fulfill({json:{blocked:policy.participants[0].blocked}})}
-  if(path.includes('/streams'))return r.fulfill({json:{streams:[{id:"sample-track",title:"Night train",addedBy:"listener-123",createAt:"2026-12-13",upvotes:0,haveUpvoted:false,smallImg:"/missing.png"}],activeStream:null,isCreator:true}});
+  if(path.includes('/streams'))return r.fulfill({json:{streams:[{id:"sample-track",title:"Night train",addedBy:"listener-123",createAt:"2026-12-13",upvotes:0,downvotes:0,score:0,vote:"none",smallImg:"/missing.png",bigImg:"/missing.png"}],activeStream:null,isCreator:true}});
   return r.fulfill({json:{}});
  });
  await page.goto('/dashboard');
- await expect(page.getByText('Added by Listener listener')).toBeVisible();
+ await expect(page.getByText('Added by a listener')).toBeVisible();
+ await expect(page.getByText('Night train').first()).toBeVisible();
+ await page.getByRole('button',{name:'Downvote Night train'}).click();
+ await expect(page.getByRole('alert').getByText('Downvote saved.')).toBeVisible();
  await page.getByText('Manage room',{exact:true}).click();
  await page.getByLabel('Tracks per listener').selectOption('2');
  await page.getByRole('button',{name:'Save limit'}).click();
@@ -32,10 +35,26 @@ test('host can change limits, pause and block with feedback',async({page})=>{
 });
 test('sample queue can be voted, advanced and reset',async({page})=>{
  await page.goto('/demo');
- await page.getByRole('button',{name:'Vote for Paper lanterns'}).click();
+ await page.getByRole('button',{name:'Upvote Paper lanterns'}).click();
  await expect(page.getByText('Next up · Paper lanterns')).toBeVisible();
+ await page.getByRole('button',{name:'Downvote Paper lanterns'}).click();
+ await expect(page.getByRole('alert').getByText(/Downvote saved/)).toBeVisible();
+ await page.getByRole('button',{name:'Downvote Paper lanterns'}).click();
+ await page.getByRole('button',{name:'Upvote Paper lanterns'}).click();
  await page.getByRole('button',{name:'Advance queue'}).click();
  await expect(page.getByText('Selected · Paper lanterns')).toBeVisible();
  await page.getByRole('button',{name:'Reset demo'}).click();
  await expect(page.getByText('Next up · Midnight train')).toBeVisible();
+ for(const width of [390,1440]){
+  await page.setViewportSize({width,height:900});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+  await page.screenshot({path:'test-results/demo-'+width+'.png',fullPage:true});
+ }
+});
+test('landing offers one sign-in action and explains the journey',async({page})=>{
+ await page.route('**/api/auth/session',r=>r.fulfill({json:{}}));
+ await page.goto('/');
+ await expect(page.getByRole('button',{name:'Sign in to host'})).toHaveCount(1);
+ await expect(page.getByRole('button',{name:'Sign in',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('region',{name:'How Muzy works'})).toBeVisible();
 });

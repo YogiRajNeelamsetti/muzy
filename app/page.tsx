@@ -19,8 +19,8 @@ export default function LandingPage() {
             pick the <em>next track.</em>
           </h1>
           <p>
-            Share your room. Listeners add YouTube links and vote songs up the queue. You control
-            playback.
+            Start a room, send the link, and let friends shape the queue. Their votes choose what
+            rises; you decide when to press play.
           </p>
           <button
             disabled={status === "loading"}
@@ -61,16 +61,22 @@ export default function LandingPage() {
                 aria-label="Room link"
                 name="room"
                 placeholder="Paste the host’s room link"
+                onChange={() => setInvalid(false)}
               />
               <button>Join</button>
             </form>
-            {invalid && <span role="alert">Use the link from Share in your host’s room.</span>}
+            {invalid && <span className="join-error" role="alert">That room link does not look right. Ask the host to copy it with Share room.</span>}
           </details>
         </div>
         <div className="record" aria-hidden="true">
           <b>MUZY</b>
         </div>
       </main>
+      <section className="landing-journey" aria-label="How Muzy works">
+        <div><span>1</span><h2>Host a room</h2><p>Sign in with Google and open your listening room.</p></div>
+        <div><span>2</span><h2>Invite listeners</h2><p>Copy the room link. Friends can browse without signing in, then sign in to add and vote.</p></div>
+        <div><span>3</span><h2>Start the set</h2><p>Play the top pick. Everyone chooses Join playback to watch in sync.</p></div>
+      </section>
     </div>
   );
 }

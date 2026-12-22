@@ -1,510 +1,291 @@
 "use client";
-import { RoomSettings } from "./RoomSettings";
-import { useCallback, useState, useEffect, useRef } from "react";
-import { signIn } from "next-auth/react";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Card, CardContent } from "@/components/ui/card";
-import { ChevronUp, ChevronDown, Share2, Play, Trash2, X } from "lucide-react";
-import { toast, ToastContainer } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
-import { Appbar } from "./Appbar";
-import LiteYouTubeEmbed from "react-lite-youtube-embed";
-import "react-lite-youtube-embed/dist/LiteYouTubeEmbed.css";
-import { YT_REGEX, extractYouTubeId } from "../lib/utils";
+import { ChevronDown, ChevronUp, Copy, Play, Radio, Trash2, X } from "lucide-react";
 import YouTubePlayer from "youtube-player";
+import { GlassCard } from "@/components/liquid-glass/glass-card";
+import { Appbar } from "./Appbar";
+import { RoomSettings } from "./RoomSettings";
+import { YT_REGEX } from "../lib/utils";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
+type Vote = "up" | "down" | "none";
+type Video = {
+  id: string; extractedId: string; title: string; smallImg: string; bigImg: string;
+  addedBy?: string; createAt: string; upvotes: number; downvotes?: number;
+  score?: number; vote?: Vote; haveUpvoted?: boolean;
+};
+type Playback = { playing: boolean; positionSec: number; updatedAt: string; serverNow: string; receivedAt: number };
+const pollMs = 4000;
+const order = (a: Video, b: Video) => (b.score ?? b.upvotes) - (a.score ?? a.upvotes) ||
+  a.createAt.localeCompare(b.createAt) || a.id.localeCompare(b.id);
 
-interface Video {
-  id: string;
-  type: string;
-  url: string;
-  extractedId: string;
-  title: string;
-  smallImg: string;
-  bigImg: string;
-  active: boolean;
-  userId: string;
-  addedBy?: string;
-  createAt: string;
-  upvotes: number;
-  haveUpvoted: boolean;
-}
-
-const REFRESH_INTERVAL_MS = 10 * 1000;
-
-export default function StreamView({
-  creatorId,
-  playVideo = false,
-}: {
-  creatorId: string;
-  playVideo: boolean;
-}) {
-  const [inputLink, setInputLink] = useState("");
+export default function StreamView({ creatorId, playVideo: isHost }: { creatorId: string; playVideo: boolean }) {
   const [queue, setQueue] = useState<Video[]>([]);
   const [currentVideo, setCurrentVideo] = useState<Video | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [playNextLoader, setPlayNextLoader] = useState(false);
-  const videoPlayerRef = useRef<HTMLDivElement>(null);
-  const [isCreator, setIsCreator] = useState(false);
-  const [isEmptyQueueDialogOpen, setIsEmptyQueueDialogOpen] = useState(false);
-
-  const reduced = useReducedMotion();
-  const revision = useRef(0);
-  const voting = useRef(false);
-  const advancing = useRef(false);
-  const [roomState, setRoomState] = useState("loading");
+  const [sync, setSync] = useState<Playback | null>(null);
+  const [inputLink, setInputLink] = useState("");
+  const [roomState, setRoomState] = useState<"loading" | "ready" | "missing" | "offline">("loading");
   const [notice, setNotice] = useState("");
-  const [playback, setPlayback] = useState("Ready");
-  function rank(a: Video, b: Video) {
-    return (
-      b.upvotes - a.upvotes ||
-      a.createAt.localeCompare(b.createAt) ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-    );
-  }
+  const [busy, setBusy] = useState(false);
+  const [advancing, setAdvancing] = useState(false);
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [playerStatus, setPlayerStatus] = useState("Ready");
+  const [isCreator, setIsCreator] = useState(false);
+  const reduced = useReducedMotion();
+  const playerMount = useRef<HTMLDivElement>(null);
+  const player = useRef<ReturnType<typeof YouTubePlayer> | null>(null);
+  const latestRequest = useRef(0);
+  const changingVote = useRef(false);
+  const changingTrack = useRef(false);
 
-  const refreshStreams = useCallback(async () => {
-    if (voting.current || advancing.current) return;
-    const request = ++revision.current;
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const refresh = useCallback(async () => {
+    if (changingVote.current || changingTrack.current) return;
+    const request = ++latestRequest.current;
     try {
-      const res = await fetch("/api/streams/?creatorId=" + encodeURIComponent(creatorId), {
-        cache: "no-store",
-      });
-      if (request !== revision.current) return;
-      if (res.status === 404 || res.status === 403) {
-        setRoomState(res.status === 404 ? "missing" : "expired");
-        return;
-      }
-      if (!res.ok) throw new Error("Queue unavailable");
-      const json = await res.json();
-      if (request !== revision.current) return;
+      const response = await fetch(`/api/streams?creatorId=${encodeURIComponent(creatorId)}`, { cache: "no-store" });
+      if (request !== latestRequest.current) return;
+      if (response.status === 404) { setRoomState("missing"); return; }
+      if (!response.ok) throw new Error("Room unavailable");
+      const data = await response.json();
+      if (request !== latestRequest.current) return;
+      setQueue((data.streams as Video[]).sort(order));
+      setCurrentVideo(data.activeStream?.stream ?? null);
+      setIsCreator(Boolean(data.isCreator));
+      setSync(data.activeStream?.stream ? {
+        playing: Boolean(data.activeStream.playing),
+        positionSec: data.activeStream.positionSec ?? 0,
+        updatedAt: data.activeStream.updatedAt,
+        serverNow: data.serverNow,
+        receivedAt: performance.now(),
+      } : null);
       setRoomState("ready");
-      setQueue(json.streams.sort(rank));
-      setCurrentVideo((video) => {
-        if (video?.id === json.activeStream?.stream?.id) {
-          return video;
-        }
-        return json.activeStream?.stream || null;
-      });
-
-      setNotice((previous) => (previous.startsWith("Queue refresh") ? "" : previous));
-      setIsCreator(json.isCreator);
-    } catch (error) {
-      console.error("Error refreshing streams:", error);
-      if (request === revision.current) {
-        setRoomState((previous) => (previous === "ready" ? previous : "offline"));
-        setNotice("Queue refresh delayed. Retrying…");
+      setNotice((old) => old === "Connection lost. Retrying…" ? "" : old);
+    } catch {
+      if (request === latestRequest.current) {
+        setRoomState((old) => old === "ready" ? old : "offline");
+        setNotice("Connection lost. Retrying…");
       }
     }
   }, [creatorId]);
 
+  useEffect(() => {
+    queueMicrotask(() => void refresh());
+    const timer = window.setInterval(refresh, pollMs);
+    window.addEventListener("online", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("online", refresh); };
+  }, [refresh]);
+
   const playNext = useCallback(async () => {
-    if (advancing.current) return;
-    advancing.current = true;
-    revision.current++;
-    setPlayNextLoader(true);
-    setNotice("");
+    if (changingTrack.current) return;
+    changingTrack.current = true;
+    latestRequest.current++;
+    setAdvancing(true);
     try {
       const response = await fetch("/api/streams/next", {
-        method: "POST",
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ commandId: crypto.randomUUID(), expected: currentVideo?.id ?? null }),
       });
-      if (!response.ok && response.status !== 409) throw new Error();
+      const data = await response.json();
+      if (!response.ok && response.status !== 409) throw new Error(data.message || "Could not start the next track.");
+      if (response.status === 409) setNotice("The track changed in another tab. Queue refreshed.");
+      else setNotice("Next track started for everyone in the room.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not start the next track.");
+    } finally {
+      changingTrack.current = false;
+      await refresh();
+      setAdvancing(false);
+    }
+  }, [currentVideo?.id, refresh]);
+
+  const publishPlayback = useCallback(async (playing: boolean, positionSec: number) => {
+    if (!currentVideo) return;
+    try {
+      const response = await fetch("/api/streams/playback", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ streamId: currentVideo.id, playing, positionSec }),
+      });
+      if (!response.ok) throw new Error();
     } catch {
-      setNotice("Playback couldn’t be confirmed. Refreshing the queue.");
-    } finally {
-      advancing.current = false;
-      await refreshStreams();
-      setPlayNextLoader(false);
+      setNotice("Playback could not sync. Check your connection, then try again.");
     }
-  }, [currentVideo, refreshStreams]);
+  }, [currentVideo?.id]);
 
   useEffect(() => {
-    refreshStreams();
-    const interval = setInterval(refreshStreams, REFRESH_INTERVAL_MS);
-    window.addEventListener("online", refreshStreams);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener("online", refreshStreams);
-    };
-  }, [refreshStreams]);
-
-  useEffect(() => {
-    if (!videoPlayerRef.current || !currentVideo) return;
-
+    if (!currentVideo || (!isHost && !listening) || !playerMount.current) return;
     const mount = document.createElement("div");
-    videoPlayerRef.current.replaceChildren(mount);
-    setPlayback("Loading");
-    const player = YouTubePlayer(mount, { width: "100%", height: "100%" });
-    player.loadVideoById(currentVideo.extractedId);
-    player.playVideo();
-
-    const eventHandler = (event: { data: number }) => {
-      setPlayback(
-        ({ 0: "Ended", 1: "Playing", 2: "Paused", 3: "Buffering" } as Record<number, string>)[
-          event.data
-        ] ?? "Ready",
-      );
-      if (event.data === 0) {
-        playNext();
+    playerMount.current.replaceChildren(mount);
+    const instance = YouTubePlayer(mount, { width: "100%", height: "100%", playerVars: { playsinline: 1 } });
+    player.current = instance;
+    setPlayerStatus("Loading video");
+    void instance.loadVideoById(currentVideo.extractedId);
+    instance.on("ready", () => {
+      if (isHost || sync?.playing) void instance.playVideo();
+    });
+    instance.on("stateChange", async (event: { data: number }) => {
+      setPlayerStatus(({ 0: "Ended", 1: "Playing", 2: "Paused", 3: "Buffering" } as Record<number, string>)[event.data] ?? "Ready");
+      if (!isHost) return;
+      if (event.data === 0) { void playNext(); return; }
+      if (event.data === 1 || event.data === 2) {
+        const seconds = await instance.getCurrentTime().catch(() => 0);
+        void publishPlayback(event.data === 1, seconds);
       }
-    };
-    player.on("stateChange", eventHandler);
+    });
+    return () => { player.current = null; void instance.destroy(); };
+  // Mount only when the selected video or listener opt-in changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentVideo?.id, isHost, listening]);
 
-    return () => {
-      player.destroy();
-    };
-  }, [currentVideo, playNext]);
+  useEffect(() => {
+    if (isHost || !listening || !sync || !player.current) return;
+    const expected = sync.positionSec + (sync.playing ?
+      (Date.parse(sync.serverNow) - Date.parse(sync.updatedAt)) / 1000 +
+      (performance.now() - sync.receivedAt) / 1000 : 0);
+    const instance = player.current;
+    void (async () => {
+      const actual = await instance.getCurrentTime().catch(() => 0);
+      if (Math.abs(actual - expected) > 2) await instance.seekTo(Math.max(0, expected), true);
+      if (sync.playing) await instance.playVideo(); else await instance.pauseVideo();
+    })().catch(() => setNotice("Press play in the video to enable playback on this device."));
+  }, [sync, listening, isHost]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inputLink.trim()) {
-      toast.error("YouTube link cannot be empty");
-      return;
-    }
-    if (!inputLink.match(YT_REGEX)) {
-      toast.error("Invalid YouTube URL format");
-      return;
-    }
-    setLoading(true);
+  useEffect(() => {
+    if (!isHost || !currentVideo) return;
+    const timer = window.setInterval(async () => {
+      if (!player.current) return;
+      try {
+        if (await player.current.getPlayerState() === 1)
+          await publishPlayback(true, await player.current.getCurrentTime());
+      } catch { /* the player may be remounting */ }
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [isHost, currentVideo?.id, publishPlayback]);
+
+  async function addTrack(event: React.FormEvent) {
+    event.preventDefault();
+    if (!inputLink.trim()) { setNotice("Paste a YouTube link to add a track."); return; }
+    if (!YT_REGEX.test(inputLink)) { setNotice("That is not a YouTube video link. Copy the video URL and try again."); return; }
+    setBusy(true);
     try {
-      const res = await fetch("/api/streams/", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          creatorId,
-          url: inputLink,
-        }),
-        credentials: "include",
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.message || "An error occurred");
-      }
-      await refreshStreams();
-      setInputLink("");
-      toast.success("Song added to queue successfully");
-    } catch (error) {
-      if (error instanceof Error) {
-        toast.error(error.message);
-      } else {
-        toast.error("An unexpected error occurred");
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
+      const response = await fetch("/api/streams", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ creatorId, url: inputLink }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Track could not be added.");
+      setInputLink(""); setNotice("Track added. Everyone in the room can vote on it.");
+      await refresh();
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Track could not be added."); }
+    finally { setBusy(false); }
+  }
 
-  const handleVote = async (id: string, selected: boolean) => {
-    if (voting.current) {
-      setNotice("Saving your previous vote. Try again in a moment.");
-      return;
-    }
-    voting.current = true;
-    revision.current++;
-    setNotice("");
-    const before = queue.find((track) => track.id === id)!;
-    function applyVote(haveUpvoted: boolean, upvotes: number) {
-      setQueue((items) =>
-        items.map((track) => (track.id === id ? { ...track, haveUpvoted, upvotes } : track)).sort(rank),
-      );
-    }
-    applyVote(selected, before.upvotes + (selected ? 1 : -1));
+  async function vote(video: Video, direction: Vote) {
+    if (changingVote.current) { setNotice("Your previous vote is saving. Try again in a moment."); return; }
+    changingVote.current = true; latestRequest.current++;
+    const before = video.vote ?? (video.haveUpvoted ? "up" : "none");
+    const next = before === direction ? "none" : direction;
+    const delta = (next === "up" ? 1 : next === "down" ? -1 : 0) - (before === "up" ? 1 : before === "down" ? -1 : 0);
+    setQueue((items) => items.map((item) => item.id === video.id ? { ...item, vote: next, score: (item.score ?? item.upvotes) + delta } : item).sort(order));
     try {
-      const response = await fetch("/api/streams/" + (selected ? "upvote" : "downvote"), {
-        method: "POST",
-        body: JSON.stringify({ streamId: id }),
+      const response = await fetch(`/api/streams/${next === "none" ? "unvote" : next === "up" ? "upvote" : "downvote"}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ streamId: video.id }),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.message || "Couldn’t save your vote. Please try again.");
-      applyVote(result.haveUpvoted, result.upvotes);
-      setNotice("");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Vote could not be saved.");
+      setQueue((items) => items.map((item) => item.id === video.id ? { ...item, ...data } : item).sort(order));
+      setNotice(next === "none" ? "Vote removed." : next === "up" ? "Upvote saved." : "Downvote saved.");
     } catch (error) {
-      applyVote(before.haveUpvoted, before.upvotes);
-      setNotice(error instanceof Error ? error.message : "Couldn’t save your vote. Please try again.");
-    } finally {
-      voting.current = false;
-      void refreshStreams();
-    }
-  };
+      setQueue((items) => items.map((item) => item.id === video.id ? video : item).sort(order));
+      setNotice(error instanceof Error ? error.message : "Vote could not be saved.");
+    } finally { changingVote.current = false; void refresh(); }
+  }
 
-  const handleShare = () => {
-    const shareableLink = `${window.location.origin}/creator/${creatorId}`;
-    navigator.clipboard.writeText(shareableLink).then(
-      () => {
-        toast.success("Link copied to clipboard!");
-      },
-      (err) => {
-        console.error("Could not copy text: ", err);
-        toast.error("Failed to copy link. Please try again.");
-      },
-    );
-  };
+  async function share() {
+    const link = `${location.origin}/creator/${creatorId}`;
+    try { await navigator.clipboard.writeText(link); setNotice("Room link copied. Send it to your listeners."); }
+    catch { setNotice(`Copy this room link: ${link}`); }
+  }
 
-  const emptyQueue = async () => {
+  async function emptyQueue() {
     try {
-      const res = await fetch("/api/streams/empty-queue", {
-        method: "POST",
-        credentials: "include",
-      });
-      const data = await res.json();
-      if (res.ok) {
-        toast.success(data.message);
-        refreshStreams();
-        setIsEmptyQueueDialogOpen(false);
-      } else {
-        toast.error(data.message || "Failed to empty queue");
-      }
-    } catch (error) {
-      console.error("Error emptying queue:", error);
-      toast.error("An error occurred while emptying the queue");
-    }
-  };
+      const response = await fetch("/api/streams/empty-queue", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Queue could not be emptied.");
+      setConfirmEmpty(false); setNotice("Upcoming tracks cleared."); await refresh();
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Queue could not be emptied."); }
+  }
 
-  const removeSong = async (streamId: string) => {
+  async function removeTrack(id: string) {
     try {
-      const res = await fetch(`/api/streams/remove?streamId=${streamId}`, {
-        method: "DELETE",
-        credentials: "include",
-      });
-      if (res.ok) {
-        toast.success("Song removed successfully");
-        refreshStreams();
-      } else {
-        toast.error("Failed to remove song");
-      }
-    } catch (error) {
-      toast.error("An error occurred while removing the song");
-    }
-  };
+      const response = await fetch(`/api/streams/remove?streamId=${encodeURIComponent(id)}`, { method: "DELETE" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Track could not be removed.");
+      setNotice("Track removed from the queue."); await refresh();
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Track could not be removed."); }
+  }
 
-  if (roomState !== "ready")
-    return (
-      <div className="room min-h-screen">
-        <Appbar />
+  if (roomState !== "ready") return <div className="room min-h-screen"><Appbar /><main className="room-entry">
+    <h1>{roomState === "loading" ? "Opening room…" : roomState === "missing" ? "Room not found" : "Room unavailable"}</h1>
+    <p>{roomState === "missing" ? "Ask the host for a fresh room link." : roomState === "offline" ? "Check your connection and try again." : "Getting the queue ready."}</p>
+    {roomState === "offline" && <button onClick={refresh}>Try again</button>}
+    {roomState === "missing" && <Link href="/">Return to Muzy</Link>}
+  </main></div>;
 
-        <main className="room-entry">
-          <h1 role="status">
-            {
-              {
-                loading: "Loading queue…",
-                missing: "Room unavailable",
-                expired: "Session expired",
-                offline: "Queue unavailable",
-              }[roomState]
-            }
-          </h1>
-          {roomState === "missing" && <a href="/">Try a different room link</a>}
-          {roomState === "offline" && <button onClick={refreshStreams}>Try again</button>}
-          {roomState === "expired" && (
-            <button onClick={() => signIn("google", { callbackUrl: location.href })}>
-              Sign in again
-            </button>
-          )}
-        </main>
-      </div>
-    );
-  return (
-    <div className="flex flex-col min-h-screen room">
-      <Appbar />
-      <RoomSettings hostId={creatorId}/>
-      <div className="flex justify-center px-4 py-8">
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-3 w-full max-w-7xl">
-          <div className="lg:col-span-2 space-y-6 min-w-0">
-            <p role="status">{notice}</p>
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center space-y-4 sm:space-y-0">
-              <h2 className="text-3xl font-bold text-white">Up next</h2>
-              <div className="flex space-x-2">
-                <Button
-                  onClick={handleShare}
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
-                >
-                  <Share2 className="mr-2 h-4 w-4" /> Share
-                </Button>
-                {isCreator && (
-                  <Button
-                    disabled={!queue.length}
-                    onClick={() => setIsEmptyQueueDialogOpen(true)}
-                    className="bg-gray-700 hover:bg-gray-600 text-white transition-colors"
-                  >
-                    <Trash2 className="mr-2 h-4 w-4" /> Empty Queue
-                  </Button>
-                )}
-              </div>
-            </div>
-            {queue.length === 0 ? (
-              <Card className="bg-[#211e2c] border-[#393348]">
-                <CardContent className="p-6">
-                  <p className="text-center py-8 text-gray-400">
-                    Paste a YouTube link to add the first track.
-                  </p>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="space-y-4">
-                {queue.map((video) => (
-                  <motion.div
-                    key={video.id}
-                    layout={reduced ? false : "position"}
-                    transition={{ duration: 0.17 }}
-                  >
-                    <Card className="bg-[#211e2c] border-[#393348] hover:shadow-xl transition-shadow">
-                      <CardContent className="p-4 flex items-center space-x-4">
-                        <img
-                          src={video.smallImg}
-                          alt={`Thumbnail for ${video.title}`}
-                          className="w-20 sm:w-32 aspect-video object-cover rounded-md"
-                        />
-                        <div className="flex-grow min-w-0 break-words">
-                          <h3 className="font-semibold text-white text-lg mb-2">{video.title}</h3>
-                          {video.addedBy && <p className="text-xs text-gray-300 mb-3">Added by {video.addedBy===creatorId?"Host":"Listener "+video.addedBy.slice(0,8)}</p>}
-                          <div className="flex items-center space-x-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              aria-pressed={video.haveUpvoted}
-                              aria-label={"Vote for " + video.title + " · " + video.upvotes}
-                              onClick={() => handleVote(video.id, !video.haveUpvoted)}
-                              className="flex items-center space-x-1 bg-gray-700 text-white border-gray-600 hover:bg-gray-600 transition-colors"
-                            >
-                              {video.haveUpvoted ? (
-                                <ChevronDown className="h-4 w-4" />
-                              ) : (
-                                <ChevronUp className="h-4 w-4" />
-                              )}
-                              <span>{video.upvotes}</span>
-                            </Button>
-                            {isCreator && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                aria-label={"Remove " + video.title}
-                                onClick={() => removeSong(video.id)}
-                                className="bg-gray-700 hover:bg-gray-600 text-white transition-colors"
-                              >
-                                <X className="h-4 w-4" />
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </motion.div>
-                ))}
-              </div>
-            )}
-          </div>
-          <div className="flex flex-col-reverse justify-end gap-6 max-lg:order-first min-w-0">
-            <Card className="bg-[#211e2c] border-[#393348]">
-              <CardContent className="p-6 space-y-4">
-                <h2 className="text-2xl font-bold text-white">Add a song</h2>
-                <form onSubmit={handleSubmit} className="space-y-3">
-                  <Input
-                    type="text"
-                    aria-label="YouTube link"
-                    placeholder="Paste YouTube link here"
-                    value={inputLink}
-                    onChange={(e) => setInputLink(e.target.value)}
-                    className="bg-gray-700 text-white border-gray-600 placeholder-gray-400"
-                  />
-                  <Button
-                    disabled={loading}
-                    type="submit"
-                    className="w-full bg-[#bea2ff] hover:bg-[#d1bfff] text-[#15131c] transition-colors"
-                  >
-                    {loading ? "Loading..." : "Add to Queue"}
-                  </Button>
-                </form>
-                {inputLink && inputLink.match(YT_REGEX) && !loading && (
-                  <div className="mt-4">
-                    <LiteYouTubeEmbed title="" id={extractYouTubeId(inputLink) || ""} />
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-            <Card className="bg-[#211e2c] border-[#393348]">
-              <CardContent className="p-6 space-y-4">
-                <h2 className="text-2xl font-bold text-white">Now playing</h2>
-                {playVideo && currentVideo && (
-                  <p role="status" className={playback === "Playing" ? "playing" : ""}>
-                    {playback} · {currentVideo.title}
-                  </p>
-                )}
-                {currentVideo ? (
-                  <div>
-                    {playVideo ? (
-                      <div ref={videoPlayerRef} className="w-full aspect-video" />
-                    ) : (
-                      <>
-                        <img
-                          src={currentVideo.bigImg}
-                          className="w-full aspect-video object-cover rounded-md"
-                          alt={currentVideo.title}
-                        />
-                        <p className="mt-2 text-center font-semibold text-white">{currentVideo.title}</p>
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  <p className="text-center py-8 text-gray-400">No video playing</p>
-                )}
-                {playVideo && (
-                  <Button
-                    disabled={playNextLoader || !queue.length}
-                    onClick={playNext}
-                    className="w-full bg-[#bea2ff] hover:bg-[#d1bfff] text-[#15131c] transition-colors"
-                  >
-                    <Play className="mr-2 h-4 w-4" /> {playNextLoader ? "Loading..." : "Play next"}
-                  </Button>
-                )}
-              </CardContent>
-            </Card>
-          </div>
+  const featured = currentVideo ?? queue[0];
+  const showPlayer = Boolean(currentVideo && (isHost || listening));
+  return <div className="room min-h-screen"><Appbar />
+    <main className="room-shell">
+      <header className="room-heading"><div><p className="room-eyebrow"><Radio size={16} /> {isHost ? "Your room" : "Listening room"}</p>
+        <h1>{isHost ? "Make it a shared set." : "The queue is yours to shape."}</h1>
+        <p>{isHost ? "Add a track, share the link, then start the top pick." : "Vote, add a track, and join playback when the host starts."}</p></div>
+        <button className="glass-action" onClick={share}><Copy size={16} /> Share room</button></header>
+      {notice && <p className="room-notice" role="alert">{notice}</p>}
+      <section className="theater" aria-label="Room player">
+        <div className="theater-screen">
+          {featured ? <>
+            {showPlayer ? <div ref={playerMount} className="theater-video" /> : <img src={featured.bigImg || featured.smallImg} alt="" className="theater-art" onError={(event) => { if (event.currentTarget.src !== featured.smallImg) event.currentTarget.src = featured.smallImg; else event.currentTarget.style.display = "none"; }} />}
+            {!showPlayer && <div className="theater-overlay"><span>{currentVideo ? "Now playing" : "Top of queue"}</span>
+              <strong>{featured.title}</strong>
+              {currentVideo && !isHost && <button onClick={() => setListening(true)} className="theater-primary"><Play size={18} /> Join playback</button>}
+              {!currentVideo && isHost && <button disabled={advancing} onClick={playNext} className="theater-primary"><Play size={18} /> Play top track</button>}
+              {!currentVideo && !isHost && <p>Waiting for the host to press play.</p>}
+            </div>}
+          </> : <div className="theater-empty"><div className="empty-disc" aria-hidden="true" /><h2>The room is quiet.</h2><p>Add a YouTube link below to build the first queue.</p></div>}
         </div>
-      </div>
-      <ToastContainer
-        position="top-right"
-        autoClose={3000}
-        hideProgressBar={false}
-        newestOnTop={false}
-        closeOnClick
-        rtl={false}
-        pauseOnFocusLoss
-        draggable
-        pauseOnHover
-        theme="dark"
-      />
-      <Dialog open={isEmptyQueueDialogOpen} onOpenChange={setIsEmptyQueueDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Empty Queue</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to empty the queue? This will remove all songs from the queue. This
-              action cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setIsEmptyQueueDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={emptyQueue} className="bg-red-600 hover:bg-red-700 text-white">
-              Empty Queue
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
+        <div className="theater-meta"><div><span>{currentVideo ? "Now playing" : featured ? "Ready to play" : "No track yet"}</span>
+          <h2>{featured?.title ?? "Your next shared listen starts here"}</h2>
+          {currentVideo && <p role="status">{isHost ? playerStatus : listening ? `${sync?.playing ? "Synced playback" : "Paused by host"} · If audio does not start, press play in the video.` : "Join playback to hear this track."}</p>}
+        </div><div className="theater-controls">
+          {isHost && currentVideo && <button disabled={advancing || !queue.length} onClick={playNext} className="glass-action"><Play size={16} /> {advancing ? "Starting…" : "Play next"}</button>}
+          {!isHost && listening && <button className="glass-action" onClick={() => setListening(false)}>Leave playback</button>}
+        </div></div>
+      </section>
+      <div className="room-lower"><section className="queue-section"><div className="section-heading"><div><h2>Up next</h2><p>{queue.length ? "Votes move tracks up or down for everyone." : "No upcoming tracks. Add one to get started."}</p></div>
+          {isCreator && queue.length > 0 && <button className="quiet-action" onClick={() => setConfirmEmpty(true)}><Trash2 size={16} /> Clear queue</button>}</div>
+          {queue.length > 0 && <ol className="queue-list">{queue.map((video, index) => <motion.li key={video.id} layout={reduced ? false : "position"} transition={{ duration: .2 }} className={index === 0 ? "queue-track queue-leader" : "queue-track"}>
+            <span className="queue-rank">{String(index + 1).padStart(2, "0")}</span><img src={video.smallImg} alt="" />
+            <div className="queue-description"><h3>{video.title}</h3><p>{video.addedBy === creatorId ? "Added by host" : "Added by a listener"}</p></div>
+            <div className="vote-controls" aria-label={`Vote on ${video.title}`}>
+              <button aria-label={`Upvote ${video.title}`} aria-pressed={video.vote === "up" || (!video.vote && video.haveUpvoted)} onClick={() => vote(video, "up")}><ChevronUp size={18} /></button>
+              <span aria-label={`Score ${video.score ?? video.upvotes}`}>{video.score ?? video.upvotes}</span>
+              <button aria-label={`Downvote ${video.title}`} aria-pressed={video.vote === "down"} onClick={() => vote(video, "down")}><ChevronDown size={18} /></button>
+            </div>{isCreator && <button className="remove-track" aria-label={`Remove ${video.title}`} onClick={() => removeTrack(video.id)}><X size={17} /></button>}
+          </motion.li>)}</ol>}</section>
+        <aside className="room-aside"><GlassCard material="tinted" className="room-glass-card rounded-3xl bg-[#292236] p-6"><h2>Add a track</h2><p>Paste a YouTube video. The room will see it in the queue.</p>
+          <form onSubmit={addTrack}><label htmlFor="youtube-link">YouTube video link</label><input id="youtube-link" value={inputLink} onChange={(event) => setInputLink(event.target.value)} placeholder="https://youtube.com/watch?v=…" />
+            <button disabled={busy} className="theater-primary">{busy ? "Adding…" : "Add to queue"}</button></form></GlassCard>
+          <RoomSettings hostId={creatorId} /></aside></div>
+    </main>
+    <Dialog open={confirmEmpty} onOpenChange={setConfirmEmpty}><DialogContent><DialogHeader><DialogTitle>Clear upcoming tracks?</DialogTitle>
+      <DialogDescription>This removes every track waiting in the queue. The current video keeps playing.</DialogDescription></DialogHeader><DialogFooter>
+        <button onClick={() => setConfirmEmpty(false)}>Keep queue</button><button onClick={emptyQueue}>Clear queue</button>
+      </DialogFooter></DialogContent></Dialog>
+  </div>;
 }

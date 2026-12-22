@@ -1,0 +1,15 @@
+ALTER TABLE "CurrentStream"
+  ADD COLUMN "positionSec" DOUBLE PRECISION NOT NULL DEFAULT 0,
+  ADD COLUMN "playing" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
+
+CREATE TABLE "Downvote" (
+  "id" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "streamId" TEXT NOT NULL,
+  CONSTRAINT "Downvote_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "Downvote_userId_streamId_key" ON "Downvote"("userId", "streamId");
+ALTER TABLE "Downvote" ADD CONSTRAINT "Downvote_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "Downvote" ADD CONSTRAINT "Downvote_streamId_fkey" FOREIGN KEY ("streamId") REFERENCES "Stream"("id") ON DELETE CASCADE ON UPDATE CASCADE;
